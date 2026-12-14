@@ -260,7 +260,7 @@ type Change struct {
 	// If set, as Described had it, the change is refused unless the set is at
 	// this version still.
 	IfVersion *Version `protobuf:"bytes,2,opt,name=if_version,json=ifVersion,proto3" json:"if_version,omitempty"`
-	// Who asks, and why, kept with each flag edited.
+	// Who asks, as the client says, and why, kept with each flag edited.
 	By            string `protobuf:"bytes,3,opt,name=by,proto3" json:"by,omitempty"`
 	Why           string `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -733,12 +733,16 @@ func (x *Need) GetValues() []*Value {
 
 // Setting is what a flag is set to, and by whom last.
 type Setting struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Value         *Value                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	Rules         []*Rule                `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
-	By            string                 `protobuf:"bytes,3,opt,name=by,proto3" json:"by,omitempty"`
-	Why           string                 `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Value *Value                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	Rules []*Rule                `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
+	// What the Change said.
+	By  string                 `protobuf:"bytes,3,opt,name=by,proto3" json:"by,omitempty"`
+	Why string                 `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
+	At  *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	// Who sent the Change, as the Inspector it came through knows them: a
+	// console, say, where by is the person at it. Empty if it came through none.
+	Caller        string `protobuf:"bytes,6,opt,name=caller,proto3" json:"caller,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -806,6 +810,13 @@ func (x *Setting) GetAt() *timestamppb.Timestamp {
 		return x.At
 	}
 	return nil
+}
+
+func (x *Setting) GetCaller() string {
+	if x != nil {
+		return x.Caller
+	}
+	return ""
 }
 
 // Settings is all that is set of a set.
@@ -1181,13 +1192,14 @@ const file_braid_flags_v1_flags_proto_rawDesc = "" +
 	"\aproblem\x18\v \x01(\tR\aproblem\"I\n" +
 	"\x04Need\x12\x12\n" +
 	"\x04flag\x18\x01 \x01(\tR\x04flag\x12-\n" +
-	"\x06values\x18\x02 \x03(\v2\x15.braid.flags.v1.ValueR\x06values\"\xb0\x01\n" +
+	"\x06values\x18\x02 \x03(\v2\x15.braid.flags.v1.ValueR\x06values\"\xc8\x01\n" +
 	"\aSetting\x12+\n" +
 	"\x05value\x18\x01 \x01(\v2\x15.braid.flags.v1.ValueR\x05value\x12*\n" +
 	"\x05rules\x18\x02 \x03(\v2\x14.braid.flags.v1.RuleR\x05rules\x12\x0e\n" +
 	"\x02by\x18\x03 \x01(\tR\x02by\x12\x10\n" +
 	"\x03why\x18\x04 \x01(\tR\x03why\x12*\n" +
-	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xdd\x01\n" +
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x16\n" +
+	"\x06caller\x18\x06 \x01(\tR\x06caller\"\xdd\x01\n" +
 	"\bSettings\x12\x10\n" +
 	"\x03set\x18\x01 \x01(\tR\x03set\x121\n" +
 	"\aversion\x18\x02 \x01(\v2\x17.braid.flags.v1.VersionR\aversion\x129\n" +

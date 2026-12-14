@@ -1,6 +1,7 @@
 // Shows and changes flags through a node's Inspector, as a console would.
-// The node must allow actions (inspect.AllowActions). It knows nothing of
-// the services whose flags they are: each set describes itself.
+// The node must allow it to ask for flags and to change them, as
+// example/shop does (inspect.AllowQueries, inspect.AllowCalls). It knows
+// nothing of the services whose flags they are: each set describes itself.
 //
 //	flagctl                                       every flag of the node
 //	flagctl set payment-timeout=2s                for everyone, whatever was set for some
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"slices"
@@ -140,7 +142,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	got, err := c.call(ctx, flags.ProcessName(sets[i].GetSet()), change)
+	got, err := c.change(ctx, flags.ProcessName(sets[i].GetSet()), change)
 	if err != nil {
 		return err
 	}
@@ -204,18 +206,38 @@ func with(rules []*flagsv1.Rule, to *flagsv1.Rule, v *flagsv1.Value) []*flagsv1.
 
 type client struct{ inspectv1.InspectorClient }
 
-// call calls the process of the node called name.
-func (c client) call(ctx context.Context, name string, req proto.Message) (*flagsv1.Described, error) {
-	body, err := anypb.New(req)
+// describe asks the process of the node called name for its set. A query
+// leaves no trace on the node, however often a page asks.
+func (c client) describe(ctx context.Context, name string) (*flagsv1.Described, error) {
+	body, err := anypb.New(&flagsv1.Describe{})
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.Call(ctx, &inspectv1.CallRequest{Target: &inspectv1.Target{Kind: &inspectv1.Target_Name{Name: name}}, Body: body})
+	resp, err := c.Query(ctx, &inspectv1.QueryRequest{Target: named(name), Body: body})
 	if err != nil {
 		return nil, err
 	}
 	d := &flagsv1.Described{}
 	return d, resp.GetBody().UnmarshalTo(d)
+}
+
+// change has the process of the node called name change its set. The node
+// logs a call, with who made it.
+func (c client) change(ctx context.Context, name string, change *flagsv1.Change) (*flagsv1.Described, error) {
+	body, err := anypb.New(change)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Call(ctx, &inspectv1.CallRequest{Target: named(name), Body: body})
+	if err != nil {
+		return nil, err
+	}
+	d := &flagsv1.Described{}
+	return d, resp.GetBody().UnmarshalTo(d)
+}
+
+func named(name string) *inspectv1.Target {
+	return &inspectv1.Target{Kind: &inspectv1.Target_Name{Name: name}}
 }
 
 // sets is the sets the node runs.
@@ -225,14 +247,22 @@ func (c client) sets(ctx context.Context) ([]*flagsv1.Described, error) {
 		return nil, err
 	}
 	var sets []*flagsv1.Described
-	for _, p := range list.GetProcesses() {
-		d, err := c.call(ctx, p.GetName(), &flagsv1.Describe{})
+	for {
+		page, err := list.Recv()
+		if errors.Is(err, io.EOF) {
+			return sets, nil
+		}
 		if err != nil {
 			return nil, err
 		}
-		sets = append(sets, d)
+		for _, p := range page.GetProcesses() {
+			d, err := c.describe(ctx, p.GetName())
+			if err != nil {
+				return nil, err
+			}
+			sets = append(sets, d)
+		}
 	}
-	return sets, nil
 }
 
 // read reads s as a value of the kind like is.
@@ -311,7 +341,11 @@ func notes(f *flagsv1.Flag) []string {
 		notes = append(notes, "set wrong: "+f.GetProblem())
 	}
 	if s != nil {
-		note := "by " + cmp.Or(s.GetBy(), "nobody who said") + " at " + s.GetAt().AsTime().Local().Format(time.TimeOnly)
+		note := "by " + cmp.Or(s.GetBy(), "nobody who said")
+		if s.GetCaller() != "" {
+			note += " from " + s.GetCaller()
+		}
+		note += " at " + s.GetAt().AsTime().Local().Format(time.TimeOnly)
 		if s.GetWhy() != "" {
 			note += ": " + s.GetWhy()
 		}

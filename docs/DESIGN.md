@@ -50,7 +50,7 @@ second.
 | Set | All the flags of one service, declared together with `Define`. The examples here use a set called `checkout`. |
 | Config | The service's own Go struct, one field for each flag. This is what the service reads. |
 | Default | What a flag reads as while nobody has set it. It is in the service's code. |
-| Setting | What people set one flag to: a value for everyone, rules for some, or both. It also says who set it, when and why. |
+| Setting | What people set one flag to: a value for everyone, rules for some, or both. It also says who set it, through whom, when and why. |
 | Settings | Every setting of a set, with a version. A flag that nobody set is not in it. |
 | Subject | Whom a request is about, usually a user's ID. |
 | Rule | A value for some subjects only: those it names, a percentage of the others, or both. |
@@ -463,12 +463,33 @@ The set describes itself, so a console needs none of the service's code, and
 can show and check a flag it has never seen.
 
 A console reaches the process through the node's
-[Inspector](https://github.com/braid-services/inspect), which can already
-call any process by name. It finds the sets a node runs by asking for the
-processes with the label `flags.set`. `example/flagctl` does all of this, and a
-test does it as a console would. Two things are missing in inspect before a
-hosted console can be given flags alone. They are the first two points of
-[what is left open](#what-is-left-open).
+[Inspector](https://github.com/braid-services/inspect):
+
+1. It asks for the processes with the label `flags.set`. These are the sets the
+   node runs.
+2. It sends each a `Describe`, as a **query**. The node neither logs a query
+   nor shows it as an event, so a page can ask as often as it likes.
+3. It sends a `Change` as a **call**. The node logs each call, with who made it.
+
+An Inspector allows neither until the service names the messages:
+`AllowQueries` for `Describe`, and `AllowCalls` for `Change`. A console that is
+allowed these two can do nothing else to the node's processes. One that may
+only look gets the first alone. `example/flagctl` does all of this, and a test
+does it as a console would.
+
+**Who made a change** is kept as two names, because they answer different
+questions:
+
+| Name | Who says so | Example |
+|---|---|---|
+| `by` | The client, in the `Change` | `ann` |
+| `caller` | The Inspector, from what it knows of the connection | `console.example.com` |
+
+The client can write anything in `by`. But a console often serves many people
+over one connection of its own, and then only the console knows which of them
+it was. So neither name replaces the other. The Inspector puts the caller into
+the metadata of the message, where the process finds it. A change that came
+through no Inspector, such as one by the service's own code, has no caller.
 
 ## Other ways we did not take
 
@@ -510,12 +531,12 @@ that puts those bugs back, a fuzzer and CI.
 
 ## What is left open
 
-1. **Permission.** Changing flags through an Inspector takes
-   `inspect.AllowActions()`, which also lets the caller send to, call and stop
-   any process of the node. inspect needs an option that allows calls to some
-   processes only.
-2. **Who made a change.** The client says who it is, and is believed. The
-   Inspector knows its caller, but does not tell the process it calls.
+1. **Permission for one set.** A node that allows `Change` allows it for every
+   set it runs, as all their processes have the same label. And a change is for
+   the whole cluster, so one such node is enough to make it.
+2. **Who made a change.** Any process of the cluster can put a caller into the
+   metadata of a `Change`, as an Inspector does. So `caller` is worth as much
+   as the cluster is trusted.
 3. **History.** A flag keeps its last change only. A console could keep the
    rest.
 4. **Every voter's file lost.** All flags go back to their defaults, on every

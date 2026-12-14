@@ -4,9 +4,9 @@ go 1.27.1
 
 require (
 	braid.services/actor v0.5.0
-	braid.services/inspect v0.5.0
+	braid.services/inspect v0.5.1-0.20261214171612-ffcdf689a590
 	braid.services/leader v0.5.0
-	braid.services/proc v0.5.0
+	braid.services/proc v0.5.1-0.20261213083413-d85089ff8ed5
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
 )

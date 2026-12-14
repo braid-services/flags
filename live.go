@@ -36,6 +36,10 @@ const (
 	changesAtOnce = 4
 )
 
+// callerKey is the metadata in which an Inspector says who called it:
+// braid.services/inspect's CallerKey, which only the tests import.
+const callerKey = "braid.inspect.caller"
+
 // subjectKey is the metadata that says whom a request is about.
 const subjectKey = "braid.flags.subject"
 
@@ -283,7 +287,7 @@ func (l *Live[C]) change(ctx context.Context, c *flagsv1.Change) (*flagsv1.Descr
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	self, authority := proc.Self(ctx), authorityName(l.cluster)
-	now := &flagsv1.Setting{By: c.GetBy(), Why: c.GetWhy(), At: timestamppb.Now()}
+	now := &flagsv1.Setting{By: c.GetBy(), Why: c.GetWhy(), At: timestamppb.Now(), Caller: proc.MetadataFrom(ctx)[callerKey]}
 	for {
 		last, err := l.cluster.Call[*flagsv1.Settings](ctx, self, authority, &flagsv1.Read{Set: l.set.name})
 		if err != nil {

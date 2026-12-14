@@ -44,7 +44,7 @@ message Change {
   // If set, as Described had it, the change is refused unless the set is at
   // this version still.
   Version if_version = 2;
-  // Who asks, and why, kept with each flag edited.
+  // Who asks, as the client says, and why, kept with each flag edited.
   string by = 3;
   string why = 4;
 }
@@ -120,9 +120,13 @@ message Need {
 message Setting {
   Value value = 1;
   repeated Rule rules = 2;
+  // What the Change said.
   string by = 3;
   string why = 4;
   google.protobuf.Timestamp at = 5;
+  // Who sent the Change, as the Inspector it came through knows them: a
+  // console, say, where by is the person at it. Empty if it came through none.
+  string caller = 6;
 }
 
 // What nodes and the authority say to each other.

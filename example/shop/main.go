@@ -25,6 +25,7 @@ import (
 	"braid.services/actor"
 	"braid.services/flags"
 	"braid.services/flags/example/shop/checkout"
+	flagsv1 "braid.services/flags/proto/braid/flags/v1"
 	"braid.services/inspect"
 	"braid.services/leader"
 	"braid.services/proc"
@@ -50,7 +51,11 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	in := inspect.New(inspect.AllowActions(), inspect.WithLogger(slog.New(slog.DiscardHandler)))
+	in := inspect.New(
+		inspect.AllowQueries(flags.ProcessLabel, &flagsv1.Describe{}), // to see the flags
+		inspect.AllowCalls(flags.ProcessLabel, &flagsv1.Change{}),     // and to change them, and nothing else
+		inspect.WithLogger(slog.New(slog.DiscardHandler)),
+	)
 	started := map[string]*proc.Node{}
 	for name, addr := range nodes {
 		lis, err := net.Listen("tcp", addr)

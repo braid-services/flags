@@ -118,15 +118,29 @@ label `flags.set`, answers two messages of
 [`braid.flags.v1`](proto/braid/flags/v1/flags.proto):
 
 - `Describe` returns every flag with its type, help, default, bounds,
-  options, needs and value, what it is set to, who set it and why, and what
-  holds it at its default.
+  options, needs and value, what it is set to, who set it, when and why, and
+  what holds it at its default.
 - `Change` edits flags. Given the version the client last saw, it is refused
   if someone changed the set since.
 
-A console calls them through the node's
-[Inspector](https://github.com/braid-services/inspect), as its `Call` takes
-any message. It needs nothing of the service's own code. `flagctl` in
-[example](example) works this way.
+A console reaches them through the node's
+[Inspector](https://github.com/braid-services/inspect), and needs nothing of
+the service's own code. The node allows it these two messages, and nothing
+else:
+
+```go
+in := inspect.New(
+	inspect.AllowQueries(flags.ProcessLabel, &flagsv1.Describe{}), // to see the flags
+	inspect.AllowCalls(flags.ProcessLabel, &flagsv1.Change{}),     // and to change them
+)
+```
+
+Each change keeps two names. `by` is what the client says, such as the person
+at a console. `caller` is who called the Inspector, as its `WithCaller` tells,
+or else the address the call came from. `flagctl` in [example](example) works
+this way.
+
+This needs the `inspect` on its main branch, which is not released yet.
 
 ## Trying it
 
@@ -148,12 +162,11 @@ go run ./example/flagctl reset billing
 
 ## Not settled
 
-- **Permission.** A node takes changes from its Inspector only with
-  `inspect.AllowActions()`, which also lets a client send to, call and stop
-  any process. inspect needs a narrower option before a hosted console can
-  be trusted with flags alone.
-- **Who made a change.** `by` is what the client says. The Inspector knows
-  who the caller is and logs it, but does not tell the process it calls.
+- **Permission for one set.** A node that allows `Change` allows it for every
+  set it runs. And a change is for the whole cluster, so one such node is
+  enough to make it.
+- **Who made a change.** `caller` is worth as much as the cluster is trusted,
+  as any process of it can claim to be an Inspector.
 - **History.** Each flag keeps only its last change. A console could keep
   the rest.
 - **All voters lost.** If every voter loses its file, all flags go back to
