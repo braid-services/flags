@@ -340,8 +340,15 @@ func (f *field) read(w *flagsv1.Value) (reflect.Value, error) {
 // in is the field in c.
 func (f *field) in(c reflect.Value) reflect.Value { return c.FieldByIndex(f.index) }
 
-// check is what the service's checks say of c.
-func (s *Set[C]) check(c *C) error {
+// check is what the service's checks say of c. One that panics refuses it:
+// it would otherwise end the process that keeps the node's flags up to date,
+// each time that process starts.
+func (s *Set[C]) check(c *C) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("a check panicked: %v", r)
+		}
+	}()
 	for _, check := range s.checks {
 		if err := check(c); err != nil {
 			return err

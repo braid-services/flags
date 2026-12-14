@@ -357,6 +357,26 @@ func TestRefusedWhole(t *testing.T) {
 	eventually(t, "the third is read", func() bool { return strict.Get().Engine == Classic })
 }
 
+// A check that panics refuses what it was given, and the node goes on.
+func TestCheckPanics(t *testing.T) {
+	odd := flags.Define("checkout", defaults(), func(s *flags.Schema[Config], _ *Config) {
+		s.Check(func(c *Config) error { _ = 12 / c.Retry.Max; return nil })
+	})
+	w := newWorld(t)
+	l := start(w, "s1", odd)
+	start(w, "s2", flags.Define("checkout", defaults(), nil))
+	if _, err := w.change("s1", set("retry.max", integer(0))); err == nil || !strings.Contains(err.Error(), "a check panicked: ") {
+		t.Errorf("a change the check panics at: %v", err)
+	}
+	w.mustChange("s2", set("retry.max", integer(0)))
+	eventually(t, "it is refused", func() bool { return strings.HasPrefix(w.described("s1").GetProblem(), "a check panicked: ") })
+	if got := l.Get(); got != defaults() {
+		t.Errorf("read %+v", got)
+	}
+	w.mustChange("s2", set("retry.max", integer(4)))
+	eventually(t, "the next change is read", func() bool { return l.Get().Retry.Max == 4 })
+}
+
 func TestOnChange(t *testing.T) {
 	w := newWorld(t)
 	l := start(w, "s1", checkout)
