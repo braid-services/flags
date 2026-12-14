@@ -1,0 +1,166 @@
+// braid.flags.v1 is how a service's flags are read and changed, by a
+// console or any other client, and what the nodes that run the service and
+// the authority that keeps its settings say to each other.
+syntax = "proto3";
+
+package braid.flags.v1;
+
+import "braid/proc/v1/pid.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "braid.services/flags/proto/braid/flags/v1;flagsv1";
+
+// Value is a flag's value, of the flag's own kind.
+message Value {
+  oneof kind {
+    bool bool = 1;
+    int64 int = 2;
+    double float = 3;
+    string string = 4;
+    google.protobuf.Duration duration = 5;
+  }
+}
+
+// Version is which settings a set has. Two of one origin are in the order of
+// their numbers.
+message Version {
+  // The State's, which tells its versions from those of one that was lost.
+  string origin = 1;
+  // Grows by one with each change; 0 before the first.
+  uint64 number = 2;
+}
+
+// What a client asks the process that holds a set's flags on a node. Its
+// name is "flags:" and the set's, and its label "flags.set".
+
+// Describe asks for the set. Answered with Described.
+message Describe {}
+
+// Change sets flags: every edit, or none. Answered with Described, as the
+// node then reads the set.
+message Change {
+  repeated Edit edits = 1;
+  // If set, as Described had it, the change is refused unless the set is at
+  // this version still.
+  Version if_version = 2;
+  // Who asks, and why, kept with each flag edited.
+  string by = 3;
+  string why = 4;
+}
+
+// Edit is all a flag is to be set to: one with neither value nor rules
+// takes the flag back to its default.
+message Edit {
+  string flag = 1;
+  // For everyone no rule speaks of; the default if absent.
+  Value value = 2;
+  repeated Rule rules = 3;
+}
+
+// Rule gives some subjects a value of their own.
+message Rule {
+  // Those it names, whatever their percentage.
+  repeated string subjects = 1;
+  // And this share of all the others, 0 to 100, always the same ones. The
+  // shares of a flag's rules follow each other and add up to 100 at most.
+  double percent = 2;
+  Value value = 3;
+}
+
+// Described is a set as a node reads it.
+message Described {
+  string set = 1;
+  Version version = 2;
+  // In the order the service declares them.
+  repeated Flag flags = 3;
+  // Whether the node hears from the authority. One that does not keeps the
+  // values it has.
+  bool following = 4;
+  // Why the node refuses the settings of this version as a whole, and keeps
+  // those it had: what the service's own check says.
+  string problem = 5;
+  // Flags that are set but that this node's program does not declare: an
+  // older or a newer one does.
+  repeated string unknown = 6;
+}
+
+// Flag is one flag: what its service declares, and what it is now.
+message Flag {
+  string name = 1;
+  string help = 2;
+  // Always there, so it tells the flag's kind too.
+  Value default = 3;
+  // The bounds, for a number or a duration that has them.
+  Value min = 4;
+  Value max = 5;
+  // The only values it takes, if it takes only some.
+  repeated Value options = 6;
+  // What other flags must be for this one to read as anything but its
+  // default.
+  repeated Need needs = 7;
+
+  // What it is set to; absent if nobody ever set it.
+  Setting setting = 8;
+  // What the node reads, for no subject in particular.
+  Value value = 9;
+  // The flags whose values now hold this one at its default.
+  repeated string held_by = 10;
+  // Why the node does not take the setting, or a part of it.
+  string problem = 11;
+}
+
+// Need is met while flag reads as one of values.
+message Need {
+  string flag = 1;
+  repeated Value values = 2;
+}
+
+// Setting is what a flag is set to, and by whom last.
+message Setting {
+  Value value = 1;
+  repeated Rule rules = 2;
+  string by = 3;
+  string why = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
+// What nodes and the authority say to each other.
+
+// Settings is all that is set of a set.
+message Settings {
+  string set = 1;
+  Version version = 2;
+  map<string, Setting> flags = 3;
+}
+
+// State is what the authority keeps: the settings of every set.
+message State {
+  // Drawn at random when there was no State before.
+  string origin = 1;
+  map<string, Settings> sets = 2;
+}
+
+// Follow asks for a set's Settings, now and at each change, for as long as
+// the process that asks runs. Answered with Followed.
+message Follow {
+  string set = 1;
+}
+
+message Followed {
+  braid.proc.v1.PID authority = 1;
+  Settings settings = 2;
+}
+
+// Read asks for a set's Settings. Answered with Settings.
+message Read {
+  string set = 1;
+}
+
+// Put replaces a set's flags if it is at version still. Answered with the
+// new Settings, once a majority of the voters holds them.
+message Put {
+  string set = 1;
+  Version version = 2;
+  map<string, Setting> flags = 3;
+}
