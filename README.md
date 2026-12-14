@@ -7,6 +7,9 @@ A change reaches every node that runs the service, and no database is needed.
 
 **A prototype.** The API and the wire will change, and nothing is released.
 
+This page says how to use it. [docs/DESIGN.md](docs/DESIGN.md) says how it
+works, step by step, and why it is built this way.
+
 ## Declaring
 
 ```go
@@ -80,7 +83,7 @@ share a set: any node can `Start` any set.
 
 A rule gives a value to the subjects it names, to a percentage of all the
 others, or to both. The percentage picks the same subjects on every node,
-and keeps them when it is raised. Each flag draws a share of its own.
+and raising it keeps those it had. Each flag draws a share of its own.
 
 Any flag can have rules, so moving users to a new node by steps takes a string
 flag with the node's name, as `Billing` above.
@@ -155,8 +158,8 @@ go run ./example/flagctl reset billing
   the rest.
 - **All voters lost.** If every voter loses its file, all flags go back to
   their defaults on every node.
-- **During a change.** For a few milliseconds two nodes can read different
-  versions, so a request that crosses them may see both.
+- **During a change.** For a moment two nodes can read different versions, so
+  a request that crosses them may see both.
 - **Left out.** Lists, secrets, needs between sets, and values from the
   environment.
 
