@@ -3,12 +3,10 @@ package flags
 import (
 	"fmt"
 	"iter"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	flagsv1 "braid.services/flags/proto/braid/flags/v1"
 )
@@ -35,8 +33,9 @@ type snapshot[C any] struct {
 	// problems is why a flag's setting is not taken.
 	problems map[int]error
 
-	mu       sync.Mutex // held to add a variant
-	variants atomic.Pointer[map[string]*C]
+	variants sync.Map   // rule key (string) to *C, written once and read many times
+	mu       sync.Mutex // serializes insertions to enforce maxVariants
+	cached   int
 }
 
 // ruled is a flag that some subjects have a value of their own of.
@@ -193,10 +192,8 @@ func (n *snapshot[C]) of(subject string) C {
 	if !some {
 		return n.base
 	}
-	if known := n.variants.Load(); known != nil {
-		if c, ok := (*known)[string(key)]; ok {
-			return *c
-		}
+	if c, ok := n.variants.Load(string(key)); ok {
+		return *c.(*C)
 	}
 	return n.variant(string(key))
 }
@@ -234,14 +231,10 @@ func (n *snapshot[C]) variant(key string) C {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	known := map[string]*C{}
-	if p := n.variants.Load(); p != nil {
-		known = *p
-	}
-	if len(known) < maxVariants {
-		known = maps.Clone(known)
-		known[key] = &got
-		n.variants.Store(&known)
+	if n.cached < maxVariants {
+		if _, loaded := n.variants.LoadOrStore(key, &got); !loaded {
+			n.cached++
+		}
 	}
 	return got
 }
@@ -282,36 +275,43 @@ func (n *snapshot[C]) trouble(flags []string) error {
 // alone.
 func (n *snapshot[C]) keys() iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for _, r := range n.ruled {
+		key := make([]byte, len(n.ruled))
+		draws := make([][]byte, len(n.ruled))
+		count := 1
+		for i, r := range n.ruled {
 			for subject := range r.named {
-				if key, _ := n.key(nil, subject); !yield(string(key)) {
+				if named, _ := n.key(key[:0], subject); !yield(string(named)) {
 					return
 				}
 			}
-		}
-		shares := [][]byte{nil}
-		for _, r := range n.ruled {
-			var longer [][]byte
-			for _, key := range shares {
-				for _, rule := range r.drawn() {
-					longer = append(longer, append(slices.Clone(key), rule))
-				}
-			}
-			if shares = longer; len(shares) > maxVariants {
-				break
+			draws[i] = r.drawn()
+			if count <= maxVariants { // stop multiplying before it can overflow
+				count *= len(draws[i])
 			}
 		}
-		if len(shares) > maxVariants {
-			shares = nil
-			for i, r := range n.ruled {
-				for _, rule := range r.drawn() {
-					key := make([]byte, len(n.ruled))
+
+		if count > maxVariants {
+			clear(key)
+			for i, rules := range draws {
+				for _, rule := range rules {
 					key[i] = rule
-					shares = append(shares, key)
+					if !yield(string(key)) {
+						return
+					}
 				}
+				key[i] = 0
 			}
+			return
 		}
-		for _, key := range shares {
+
+		// Each flag is a digit with as many choices as it has draws.
+		// The last flag changes fastest.
+		for index := range count {
+			for i := len(draws) - 1; i >= 0; i-- {
+				rules := draws[i]
+				key[i] = rules[index%len(rules)]
+				index /= len(rules)
+			}
 			if !yield(string(key)) {
 				return
 			}

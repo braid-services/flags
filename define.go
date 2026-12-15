@@ -69,7 +69,7 @@ type need struct {
 func Define[C any](name string, defaults C, describe func(s *Schema[C], c *C)) *Set[C] {
 	set := &Set[C]{name: name, defaults: defaults, byName: map[string]int{}}
 	c := new(defaults)
-	s := &Schema[C]{set: set, at: map[place]int{}}
+	s := &Schema[C]{set: set, at: map[any]int{}}
 	if name == "" {
 		s.fail("a set needs a name")
 	}
@@ -95,15 +95,8 @@ func (s *Set[C]) Name() string { return s.name }
 // Schema is what Define's describe says of the flags beyond their types.
 type Schema[C any] struct {
 	set  *Set[C]
-	at   map[place]int // the fields, by where describe's c holds them
+	at   map[any]int // typed field pointers distinguish a struct from its first field
 	errs []error
-}
-
-// place is where a field is. Its type tells a struct's first field from the
-// struct.
-type place struct {
-	addr uintptr
-	typ  reflect.Type
 }
 
 // number is what Between can bound, time.Duration among them.
@@ -143,7 +136,7 @@ func (s *Schema[C]) Needs[T comparable](flag *T, needs ...Need) {
 		s.fail("%s needs other flags, so it must be false by default", f.name)
 	}
 	for _, n := range needs {
-		if i, ok := s.at[placeOf(n.flag)]; ok {
+		if i, ok := s.at[n.flag]; ok {
 			f.needs = append(f.needs, need{field: i, values: n.values})
 		} else {
 			s.fail("%s needs something that is not a field of %T", f.name, s.set.defaults)
@@ -187,16 +180,11 @@ func reflected[T any](values []T) []reflect.Value {
 	return vs
 }
 
-func placeOf(pointer any) place {
-	v := reflect.ValueOf(pointer)
-	return place{v.Pointer(), v.Type().Elem()}
-}
-
 // field is the one at a pointer into describe's c.
 func (s *Schema[C]) field(pointer any) *field {
-	i, ok := s.at[placeOf(pointer)]
+	i, ok := s.at[pointer]
 	if !ok {
-		s.fail("a *%s given is not the address of a field of %T", placeOf(pointer).typ, s.set.defaults)
+		s.fail("a %T given is not the address of a field of %T", pointer, s.set.defaults)
 		return nil
 	}
 	return s.set.fields[i]
@@ -225,7 +213,7 @@ func (s *Schema[C]) walk(v reflect.Value, index []int, prefix string) {
 			if _, taken := s.set.byName[name]; taken {
 				s.fail("two flags are called %s", name)
 			}
-			s.at[placeOf(fv.Addr().Interface())] = len(s.set.fields)
+			s.at[fv.Addr().Interface()] = len(s.set.fields)
 			s.set.byName[name] = len(s.set.fields)
 			s.set.fields = append(s.set.fields, &field{
 				name: name, help: sf.Tag.Get("help"), index: at, typ: sf.Type,

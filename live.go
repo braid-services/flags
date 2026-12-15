@@ -330,6 +330,14 @@ func (l *Live[C]) change(ctx context.Context, c *flagsv1.Change) (*flagsv1.Descr
 	}
 }
 
+// status is the part of a flag that both Describe and inspection show.
+// Keep the Go value for inspection, including any String method it has.
+func (n *snapshot[C]) status(i int) (value reflect.Value, heldBy []string, problem string) {
+	f := n.set.fields[i]
+	base := reflect.ValueOf(&n.base).Elem()
+	return f.in(base), n.set.names(n.set.unmet(f, base)), errText(n.problems[i])
+}
+
 // describe is the set as the node reads it.
 func (l *Live[C]) describe() *flagsv1.Described {
 	n := l.now.Load()
@@ -339,17 +347,17 @@ func (l *Live[C]) describe() *flagsv1.Described {
 		Following: l.following.Load(),
 		Problem:   errText(n.refused),
 	}
-	base := reflect.ValueOf(&n.base).Elem()
 	for i, f := range l.set.fields {
+		value, heldBy, problem := n.status(i)
 		w := &flagsv1.Flag{
 			Name:    f.name,
 			Help:    f.help,
 			Default: encode(f.def),
 			Options: encoded(f.options),
 			Setting: proto.CloneOf(n.settings.GetFlags()[f.name]),
-			Value:   encode(f.in(base)),
-			HeldBy:  l.set.names(l.set.unmet(f, base)),
-			Problem: errText(n.problems[i]),
+			Value:   encode(value),
+			HeldBy:  heldBy,
+			Problem: problem,
 		}
 		if f.min.IsValid() {
 			w.Min, w.Max = encode(f.min), encode(f.max)
@@ -393,17 +401,18 @@ func (l *Live[C]) inspect() map[string]string {
 	if n.refused != nil {
 		m["(problem)"] = n.refused.Error()
 	}
-	base, wanted := reflect.ValueOf(&n.base).Elem(), reflect.ValueOf(&n.wanted).Elem()
+	wanted := reflect.ValueOf(&n.wanted).Elem()
 	for i, f := range l.set.fields {
-		s := text(f.in(base))
-		if unmet := l.set.unmet(f, base); len(unmet) > 0 && !f.in(wanted).Equal(f.def) {
-			s += ", set to " + text(f.in(wanted)) + " but needs " + strings.Join(l.set.names(unmet), " and ")
+		value, heldBy, problem := n.status(i)
+		s := text(value)
+		if len(heldBy) > 0 && !f.in(wanted).Equal(f.def) {
+			s += ", set to " + text(f.in(wanted)) + " but needs " + strings.Join(heldBy, " and ")
 		}
-		if i := slices.IndexFunc(n.ruled, func(r ruled) bool { return r.field == i }); i >= 0 {
+		if slices.ContainsFunc(n.ruled, func(r ruled) bool { return r.field == i }) {
 			s += ", otherwise for some"
 		}
-		if err := n.problems[i]; err != nil {
-			s += ", set wrong: " + err.Error()
+		if problem != "" {
+			s += ", set wrong: " + problem
 		}
 		m[f.name] = s
 	}

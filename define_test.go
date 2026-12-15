@@ -83,6 +83,9 @@ func TestDefineRefuses(t *testing.T) {
 			other := false
 			flags.Define("x", two{}, func(s *flags.Schema[two], c *two) { s.OneOf(&other, true) })
 		}, "a *bool given is not the address of a field"},
+		"struct instead of first field": {func() {
+			flags.Define("x", two{}, func(s *flags.Schema[two], c *two) { s.OneOf(c, two{}) })
+		}, "is not the address of a field"},
 		"needs elsewhere": {func() {
 			other := false
 			flags.Define("x", two{}, func(s *flags.Schema[two], c *two) { s.Needs(&c.A, flags.On(&other)) })

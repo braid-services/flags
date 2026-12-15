@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -298,6 +299,35 @@ func TestRulesThatClash(t *testing.T) {
 	}
 }
 
+// Use the full product right up to the limit. One more flag with 100
+// shares would expand 1,024 prefixes to 102,400 keys before falling back.
+func TestShareLimit(t *testing.T) {
+	n := &snapshot[colours]{}
+	for range 10 {
+		n.ruled = append(n.ruled, ruled{upto: []float64{50}})
+	}
+	seen := map[string]bool{}
+	for key := range n.keys() {
+		seen[key] = true
+	}
+	if len(seen) != maxVariants {
+		t.Fatalf("got %d combinations at the limit", len(seen))
+	}
+	var last ruled
+	for i := range maxRules {
+		last.upto = append(last.upto, float64(i+1))
+	}
+	n.ruled = append(n.ruled, last)
+	clear(seen)
+	for key := range n.keys() {
+		seen[key] = true
+	}
+	// Each of the 10 half-shares, each of the 100 last shares, and no rule.
+	if len(seen) != 10+maxRules+1 {
+		t.Errorf("got %d distinct combinations above the limit", len(seen))
+	}
+}
+
 // With more combinations of shares than are looked at, each is looked at
 // alone.
 func TestManyShares(t *testing.T) {
@@ -334,6 +364,17 @@ func TestManyVariants(t *testing.T) {
 		flags[f.name] = rules(&flagsv1.Rule{Percent: 50, Value: wbool(true)})
 	}
 	n := set.resolve(settings(flags), set.unset())
+	// Concurrent first reads of the same key must not use up extra slots.
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Go(func() {
+			for i := range 1_000 {
+				n.of(fmt.Sprint(i))
+			}
+		})
+	}
+	readers.Wait()
+
 	first := map[string]many{}
 	for range 2 {
 		for i := range 10_000 {
@@ -345,7 +386,12 @@ func TestManyVariants(t *testing.T) {
 			first[who] = got
 		}
 	}
-	if got := len(*n.variants.Load()); got != maxVariants {
+	got := 0
+	n.variants.Range(func(_, _ any) bool {
+		got++
+		return true
+	})
+	if got != maxVariants {
 		t.Errorf("%d are remembered, not %d", got, maxVariants)
 	}
 }
