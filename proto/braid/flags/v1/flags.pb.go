@@ -565,7 +565,7 @@ type Flag struct {
 	Value *Value `protobuf:"bytes,9,opt,name=value,proto3" json:"value,omitempty"`
 	// The flags whose values now hold this one at its default.
 	HeldBy []string `protobuf:"bytes,10,rep,name=held_by,json=heldBy,proto3" json:"held_by,omitempty"`
-	// Why the node does not take the setting, or a part of it.
+	// Why the node ignores the whole setting and uses the flag's default.
 	Problem       string `protobuf:"bytes,11,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -59,6 +59,27 @@ func TestChangeReachesEveryNode(t *testing.T) {
 	}
 }
 
+// Local calls do not serialize replies. Neither Describe nor Change may
+// hand out pointers into a snapshot, even on the authority's own node.
+func TestLocalRepliesAreCopies(t *testing.T) {
+	w := newWorld(t)
+	node := w.leads()
+	l := start(w, node, checkout)
+	d := w.mustChange(node, set("engine", str(Turbo)))
+	for _, reply := range []*flagsv1.Described{d, w.described(node)} {
+		reply.Version.Number = 2
+		flagOf(reply, "engine").Setting.Value = str(Classic)
+		got := w.described(node)
+		if got.GetVersion().GetNumber() != 1 || flagOf(got, "engine").GetSetting().GetValue().GetString_() != string(Turbo) {
+			t.Fatalf("editing a reply changed the snapshot: %v", got)
+		}
+	}
+	d = w.mustChange(node, set("new-pricing", boolean(true)))
+	if got := l.Get(); !got.NewPricing || got.Engine != Turbo || d.GetVersion().GetNumber() != 2 {
+		t.Errorf("the next change: %+v at %v", got, d.GetVersion())
+	}
+}
+
 // The next leader goes on from the same origin, though nothing was ever set:
 // two leaders at once, as may be for a moment, are never of two.
 func TestOriginIsKept(t *testing.T) {
@@ -388,6 +409,20 @@ func TestOnChange(t *testing.T) {
 	w.mustChange("s1", set("engine", nil))
 	if got := told.Load(); got != "classic>turbo turbo>classic " {
 		t.Errorf("told of %q", got)
+	}
+}
+
+func TestOnChangeCanRegister(t *testing.T) {
+	w := newWorld(t)
+	l := start(w, "s1", checkout)
+	var calls atomic.Int32
+	l.OnChange(func(_, _ Config) {
+		l.OnChange(func(_, _ Config) { calls.Add(1) })
+	})
+	w.mustChange("s1", set("engine", str(Turbo)))
+	w.mustChange("s1", set("engine", str(Classic)))
+	if got := calls.Load(); got != 1 {
+		t.Errorf("new callback ran %d times, want once on the next change", got)
 	}
 }
 

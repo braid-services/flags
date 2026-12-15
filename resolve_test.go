@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"math"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	flagsv1 "braid.services/flags/proto/braid/flags/v1"
 )
@@ -164,9 +167,69 @@ func TestOlderSettings(t *testing.T) {
 		{at("x", 3, "blue"), "blue"},
 		{at("y", 1, "green"), "green"}, // the voters lost the other
 	} {
-		l.take(s.settings, slog.New(slog.DiscardHandler))
+		l.take(s.settings, l.now.Load(), slog.New(slog.DiscardHandler))
 		if got := l.Get().Door; got != s.want {
 			t.Errorf("after %v the door is %s, not %s", s.settings, got, s.want)
+		}
+	}
+}
+
+// A push, or a reply to an earlier request, cannot undo an origin change.
+func TestLateSettingsAfterReset(t *testing.T) {
+	l := palette.live(palette.unset())
+	log := slog.New(slog.DiscardHandler)
+	old := settings(map[string]*flagsv1.Setting{"door": {Value: wstr("red")}})
+	l.take(old, l.now.Load(), log)
+	before := l.now.Load()
+	reset := &flagsv1.Settings{Version: &flagsv1.Version{Origin: "new"}}
+	if l.take(reset, nil, log) || l.Get().Door != "red" {
+		t.Fatal("a push switched origins without asking")
+	}
+	if !l.take(reset, before, log) || l.Get().Door != "brown" {
+		t.Fatal("an answer did not switch origins")
+	}
+	if l.take(old, nil, log) || l.take(old, before, log) || l.Get().Door != "brown" {
+		t.Fatal("old settings restored a lost history")
+	}
+}
+
+func TestInvalidSettingDefaultsWholeFlag(t *testing.T) {
+	for name, setting := range map[string]*flagsv1.Setting{
+		"rule":  {Value: wstr("red"), Rules: []*flagsv1.Rule{{Subjects: []string{"ann"}, Value: wbool(true)}}},
+		"value": {Value: wbool(true), Rules: []*flagsv1.Rule{{Subjects: []string{"ann"}, Value: wstr("red")}}},
+	} {
+		n := palette.resolve(settings(map[string]*flagsv1.Setting{
+			"paint": {Value: wbool(true)}, "door": setting,
+		}), palette.unset())
+		if n.trouble([]string{"door"}) == nil {
+			t.Errorf("accepted a change with an invalid %s", name)
+		}
+		for _, who := range []string{"", "ann"} {
+			if got := n.of(who); got.Door != "brown" || !got.Paint {
+				t.Errorf("invalid %s, subject %q: %+v", name, who, got)
+			}
+		}
+	}
+}
+
+func TestDurationLimits(t *testing.T) {
+	type config struct{ Timeout time.Duration }
+	set := Define("timeouts", config{}, func(s *Schema[config], c *config) {
+		s.Between(&c.Timeout, math.MinInt64, math.MaxInt64)
+	})
+	for _, d := range []time.Duration{math.MinInt64, math.MaxInt64} {
+		pb := durationpb.New(d)
+		w := &flagsv1.Value{Kind: &flagsv1.Value_Duration{Duration: pb}}
+		if got, err := set.fields[0].read(w); err != nil || got.Int() != int64(d) {
+			t.Errorf("%v decoded as %v, %v", d, got, err)
+		}
+		if d < 0 {
+			pb.Nanos--
+		} else {
+			pb.Nanos++
+		}
+		if _, err := set.fields[0].read(w); err == nil {
+			t.Errorf("accepted %v outside the duration range", pb)
 		}
 	}
 }

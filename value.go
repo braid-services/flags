@@ -80,7 +80,8 @@ func decode(w *flagsv1.Value, t reflect.Type) (reflect.Value, error) {
 			return v, err
 		}
 		d := k.Duration.AsDuration()
-		if d == math.MaxInt64 || d == math.MinInt64 { // what AsDuration makes of one out of range
+		// AsDuration saturates on overflow, but both endpoints are valid.
+		if back := durationpb.New(d); back.Seconds != k.Duration.Seconds || back.Nanos != k.Duration.Nanos {
 			return v, fmt.Errorf("%v is not a duration Go can hold", k.Duration)
 		}
 		v.SetInt(int64(d))

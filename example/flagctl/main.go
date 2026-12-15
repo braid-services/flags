@@ -80,16 +80,20 @@ func parse(args []string) (command, error) {
 		}
 		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
 	}
+	var hasPercent, hasSubjects bool
 	fs.Visit(func(f *flag.Flag) {
-		if (f.Name == "percent" || f.Name == "for") && c.rule == nil {
-			c.rule = &flagsv1.Rule{}
+		switch f.Name {
+		case "percent":
+			hasPercent = true
+		case "for":
+			hasSubjects = true
 		}
 	})
-	if *percent != 0 {
-		c.rule.Percent = *percent
-	}
-	if *subjects != "" {
-		c.rule.Subjects = strings.Split(*subjects, ",")
+	if hasPercent || hasSubjects {
+		c.rule = &flagsv1.Rule{Percent: *percent}
+		if hasSubjects {
+			c.rule.Subjects = strings.Split(*subjects, ",")
+		}
 	}
 
 	if c.name = "list"; len(words) > 0 {
@@ -104,7 +108,7 @@ func parse(args []string) (command, error) {
 		return c, fmt.Errorf("%s needs a flag", c.name)
 	case c.name == "reset" && c.rule != nil:
 		return c, errors.New("reset is for everyone: it takes no -for and no -percent")
-	case c.rule != nil && len(c.rule.Subjects) == 0 && !(c.rule.Percent > 0 && c.rule.Percent <= 100):
+	case hasPercent && !(*percent > 0 && *percent <= 100), hasSubjects && *subjects == "":
 		return c, errors.New("-percent takes more than 0 and 100 at most, and -for a subject: reset takes a flag back")
 	}
 	return c, nil
@@ -152,7 +156,10 @@ func run(ctx context.Context, args []string) error {
 
 // change is what the command makes of d.
 func (cmd command) change(d *flagsv1.Described) (*flagsv1.Change, error) {
-	change := &flagsv1.Change{By: cmd.by, Why: cmd.why, IfVersion: d.GetVersion()} // what was not seen is not written over
+	if d.GetVersion() == nil {
+		return nil, fmt.Errorf("%s has not heard from the authority yet; try again", d.GetSet())
+	}
+	change := &flagsv1.Change{By: cmd.by, Why: cmd.why, IfVersion: d.GetVersion()}
 	for _, arg := range cmd.flags {
 		name, value, given := strings.Cut(arg, "=")
 		if given != (cmd.name == "set") {
