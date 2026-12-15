@@ -65,8 +65,10 @@ type Live[C any] struct {
 	following atomic.Bool
 	ready     chan struct{} // closed once the authority has answered
 
-	mu      sync.Mutex // held to take settings and to tell of them
-	changed []func(old, new C)
+	mu sync.Mutex // serializes updates, including delivery of callbacks
+
+	onChangeMu sync.Mutex // protects registration, not callback execution
+	changed    []func(old, new C)
 }
 
 // Start has the node n follow what the set is set to in the authority that
@@ -113,7 +115,7 @@ func (s *Set[C]) Fixed(edit func(c *C)) *Live[C] {
 		}
 	}
 	for _, f := range s.fields {
-		if err := f.allows(f.in(reflect.ValueOf(&n.base).Elem())); err != nil {
+		if err := f.validate(f.in(reflect.ValueOf(&n.base).Elem())); err != nil {
 			panic(fmt.Sprintf("flags: %s: %s: %v", s.name, f.name, err))
 		}
 	}
@@ -168,23 +170,31 @@ func (l *Live[C]) Ready(ctx context.Context) error {
 // on: to resize a pool, say. It is told of one change at a time, in their
 // order, and the next waits for it, so it should not block.
 func (l *Live[C]) OnChange(changed func(old, new C)) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.onChangeMu.Lock()
+	defer l.onChangeMu.Unlock()
 	l.changed = append(l.changed, changed)
 }
 
-// take makes settings what the flags are read from, unless they are older
-// than those that are. What of them the node does not take, it logs.
-func (l *Live[C]) take(settings *flagsv1.Settings, log *slog.Logger) {
+// take returns false if the origin must be confirmed by asking again.
+// Only a reply can switch histories, and only if the history we were
+// following when we asked (before) is still current. Pushes pass nil.
+func (l *Live[C]) take(settings *flagsv1.Settings, before *snapshot[C], log *slog.Logger) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old := l.now.Load()
 	was, is := old.settings.GetVersion(), settings.GetVersion()
-	if is.GetOrigin() == was.GetOrigin() && is.GetNumber() <= was.GetNumber() {
-		return
+	if is.GetOrigin() == was.GetOrigin() {
+		if is.GetNumber() <= was.GetNumber() {
+			return true
+		}
+	} else if before == nil || before.settings.GetVersion().GetOrigin() != was.GetOrigin() {
+		return false
 	}
 	next := l.set.resolve(settings, old)
+	l.onChangeMu.Lock()
 	l.now.Store(next)
+	callbacks := l.changed // registration only appends
+	l.onChangeMu.Unlock()
 	if next.refused != nil {
 		log.Warn("flags: what is set is refused, so the flags stay as they were", "set", l.set.name, "version", is.GetNumber(), "error", next.refused)
 	}
@@ -197,10 +207,11 @@ func (l *Live[C]) take(settings *flagsv1.Settings, log *slog.Logger) {
 		close(l.ready)
 	}
 	if any(old.base) != any(next.base) {
-		for _, changed := range l.changed {
+		for _, changed := range callbacks {
 			changed(old.base, next.base)
 		}
 	}
+	return true
 }
 
 // follow is the process that keeps the node's flags those of the authority.
@@ -235,12 +246,16 @@ func (l *Live[C]) follow(p *proc.Process[*flagsv1.Settings]) error {
 func (l *Live[C]) ask(p *proc.Process[*flagsv1.Settings]) (proc.Ref, error) {
 	ctx, cancel := context.WithTimeout(p.Context(), askTimeout)
 	defer cancel()
-	f, err := l.cluster.Call[*flagsv1.Followed](ctx, p, authorityName(l.cluster), &flagsv1.Follow{Set: l.set.name})
-	if err != nil {
-		return proc.Ref{}, err
+	for {
+		before := l.now.Load()
+		f, err := l.cluster.Call[*flagsv1.Followed](ctx, p, authorityName(l.cluster), &flagsv1.Follow{Set: l.set.name})
+		if err != nil {
+			return proc.Ref{}, err
+		}
+		if l.take(f.GetSettings(), before, p.Log()) {
+			return p.Monitor(proc.PIDFromProto(f.GetAuthority())), nil
+		}
 	}
-	l.take(f.GetSettings(), p.Log())
-	return p.Monitor(proc.PIDFromProto(f.GetAuthority())), nil
 }
 
 // listen takes the settings the authority sends, for d or until it is gone.
@@ -255,7 +270,9 @@ func (l *Live[C]) listen(p *proc.Process[*flagsv1.Settings], authority proc.Ref,
 		case err != nil:
 			return err
 		case m.Down == nil:
-			l.take(m.Body, p.Log())
+			if !l.take(m.Body, nil, p.Log()) {
+				return nil
+			}
 		case m.Down.Ref == authority:
 			l.following.Store(false)
 			return nil
@@ -289,6 +306,7 @@ func (l *Live[C]) change(ctx context.Context, c *flagsv1.Change) (*flagsv1.Descr
 	self, authority := proc.Self(ctx), authorityName(l.cluster)
 	now := &flagsv1.Setting{By: c.GetBy(), Why: c.GetWhy(), At: timestamppb.Now(), Caller: proc.MetadataFrom(ctx)[callerKey]}
 	for {
+		before := l.now.Load()
 		last, err := l.cluster.Call[*flagsv1.Settings](ctx, self, authority, &flagsv1.Read{Set: l.set.name})
 		if err != nil {
 			return nil, err
@@ -307,7 +325,7 @@ func (l *Live[C]) change(ctx context.Context, c *flagsv1.Change) (*flagsv1.Descr
 		if err != nil {
 			return nil, err
 		}
-		l.take(got, self.Log())
+		l.take(got, before, self.Log())
 		return l.describe(), nil
 	}
 }
@@ -317,7 +335,7 @@ func (l *Live[C]) describe() *flagsv1.Described {
 	n := l.now.Load()
 	d := &flagsv1.Described{
 		Set:       l.set.name,
-		Version:   n.settings.GetVersion(),
+		Version:   proto.CloneOf(n.settings.GetVersion()),
 		Following: l.following.Load(),
 		Problem:   errText(n.refused),
 	}
@@ -328,7 +346,7 @@ func (l *Live[C]) describe() *flagsv1.Described {
 			Help:    f.help,
 			Default: encode(f.def),
 			Options: encoded(f.options),
-			Setting: n.settings.GetFlags()[f.name],
+			Setting: proto.CloneOf(n.settings.GetFlags()[f.name]),
 			Value:   encode(f.in(base)),
 			HeldBy:  l.set.names(l.set.unmet(f, base)),
 			Problem: errText(n.problems[i]),

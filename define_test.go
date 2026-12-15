@@ -61,6 +61,15 @@ func TestDefineRefuses(t *testing.T) {
 		"options": {func() {
 			flags.Define("x", single[Engine]{}, func(s *flags.Schema[single[Engine]], c *single[Engine]) { s.OneOf(&c.A, Classic, Turbo) })
 		}, "is none of classic, turbo"},
+		"impossible need": {func() {
+			flags.Define("checkout", defaults(), func(s *flags.Schema[Config], c *Config) {
+				s.Needs(&c.Loyalty, flags.Is(&c.Engine, "typo"))
+				s.OneOf(&c.Engine, Classic, Turbo)
+			})
+		}, "loyalty needs engine: typo is none of classic, turbo"},
+		"empty need": {func() {
+			flags.Define("x", two{}, func(s *flags.Schema[two], c *two) { s.Needs(&c.A, flags.Is(&c.B)) })
+		}, "a needs b but gives no values"},
 		"a circle": {func() {
 			flags.Define("x", two{}, func(s *flags.Schema[two], c *two) {
 				s.Needs(&c.A, flags.On(&c.B))
@@ -105,6 +114,11 @@ func TestFixed(t *testing.T) {
 		"loyalty needs new-pricing and engine": func(c *Config) { c.Loyalty = true },
 		"price-timeout: 1h0m0s is not":         func(c *Config) { c.PriceTimeout = time.Hour },
 		errSlow.Error():                        func(c *Config) { c.Retry.Wait = time.Second },
+		"NaN does not fit": func(c *Config) {
+			c.NewPricing, c.Engine, c.Loyalty = true, Turbo, true
+			c.Discount = math.NaN()
+		},
+		"not valid UTF-8": func(c *Config) { c.Engine = "\xff" },
 	} {
 		func() {
 			defer func() {

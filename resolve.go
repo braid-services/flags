@@ -1,7 +1,6 @@
 package flags
 
 import (
-	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -33,7 +32,7 @@ type snapshot[C any] struct {
 	ruled        []ruled
 	// refused is why base is not of settings but of those before them.
 	refused error
-	// problems is why a flag's setting, or a part of it, is not taken.
+	// problems is why a flag's setting is not taken.
 	problems map[int]error
 
 	mu       sync.Mutex // held to add a variant
@@ -63,22 +62,30 @@ func (s *Set[C]) resolve(settings *flagsv1.Settings, last *snapshot[C]) *snapsho
 	wanted := reflect.ValueOf(&n.wanted).Elem()
 	for i, f := range s.fields {
 		setting := settings.GetFlags()[f.name]
+		if setting == nil {
+			continue
+		}
+		// A value and its exceptions are one setting. Apply neither
+		// until the node has accepted both.
+		value := f.def
 		if w := setting.GetValue(); w != nil {
-			if v, err := f.read(w); err != nil {
+			v, err := f.read(w)
+			if err != nil {
 				n.problems[i] = err
-			} else {
-				f.in(wanted).Set(v)
+				continue
 			}
+			value = v
 		}
 		if len(setting.GetRules()) > 0 {
 			r, err := s.rules(f, setting.GetRules())
 			if err != nil {
-				n.problems[i] = errors.Join(n.problems[i], err)
+				n.problems[i] = err
 				continue
 			}
 			r.field = i
 			n.ruled = append(n.ruled, r)
 		}
+		f.in(wanted).Set(value)
 	}
 	n.base = s.held(n.wanted)
 	if n.refused = s.check(&n.base); n.refused != nil {

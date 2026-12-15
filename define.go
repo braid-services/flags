@@ -284,20 +284,28 @@ func (s *Schema[C]) sort() {
 // checkDefaults finds defaults that could not be set.
 func (s *Schema[C]) checkDefaults() {
 	for _, f := range s.set.fields {
-		said := slices.Concat([]reflect.Value{f.def}, f.options)
+		said := f.options
 		if f.min.IsValid() {
-			said = append(said, f.min, f.max)
-		}
-		for _, n := range f.needs {
-			said = append(said, n.values...)
+			said = slices.Concat(said, []reflect.Value{f.min, f.max})
 		}
 		for _, v := range said {
 			if err := travels(v); err != nil {
 				s.fail("%s: %v", f.name, err)
 			}
 		}
-		if err := f.allows(f.def); err != nil {
+		if err := f.validate(f.def); err != nil {
 			s.fail("%s, its default, %v", f.name, err)
+		}
+		for _, n := range f.needs {
+			other := s.set.fields[n.field]
+			if len(n.values) == 0 {
+				s.fail("%s needs %s but gives no values", f.name, other.name)
+			}
+			for _, v := range n.values {
+				if err := other.validate(v); err != nil {
+					s.fail("%s needs %s: %v", f.name, other.name, err)
+				}
+			}
 		}
 	}
 	if len(s.errs) > 0 {
@@ -306,6 +314,14 @@ func (s *Schema[C]) checkDefaults() {
 	if err := s.set.check(&s.set.defaults); err != nil {
 		s.fail("the defaults: %v", err)
 	}
+}
+
+// validate checks a Go value as if it had come over the wire.
+func (f *field) validate(v reflect.Value) error {
+	if err := travels(v); err != nil {
+		return err
+	}
+	return f.allows(v)
 }
 
 // allows reports why v, of the field's type, is not a value it takes, if it

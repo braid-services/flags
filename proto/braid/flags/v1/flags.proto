@@ -106,7 +106,7 @@ message Flag {
   Value value = 9;
   // The flags whose values now hold this one at its default.
   repeated string held_by = 10;
-  // Why the node does not take the setting, or a part of it.
+  // Why the node ignores the whole setting and uses the flag's default.
   string problem = 11;
 }
 
