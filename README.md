@@ -5,7 +5,9 @@ service that change while it runs: feature flags, timeouts, limits, which
 node to call. A service declares them as a Go struct and reads them as one.
 A change reaches every node that runs the service, and no database is needed.
 
-**A prototype.** The API and the wire will change, and nothing is released.
+```sh
+go get braid.services/flags@v0.6.0
+```
 
 This page says how to use it. [docs/DESIGN.md](docs/DESIGN.md) says how it
 works, step by step, and why it is built this way.
@@ -140,7 +142,7 @@ at a console. `caller` is who called the Inspector, as its `WithCaller` tells,
 or else the address the call came from. `flagctl` in [example](example) works
 this way.
 
-This needs the `inspect` on its main branch, which is not released yet.
+This needs [inspect v0.6.0](https://github.com/braid-services/inspect/releases/tag/v0.6.0) or later.
 
 ## Trying it
 
