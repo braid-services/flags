@@ -1,16 +1,109 @@
+<p align="center"><img src="https://raw.githubusercontent.com/braid-services/.github/main/braid.svg" alt="" width="100%"></p>
+
 # flags
+
+[![CI](https://github.com/braid-services/flags/actions/workflows/ci.yml/badge.svg)](https://github.com/braid-services/flags/actions/workflows/ci.yml)
 
 Settings of a [braid.services/proc](https://github.com/braid-services/proc)
 service that change while it runs: feature flags, timeouts, limits, which
 node to call. A service declares them as a Go struct and reads them as one.
-A change reaches every node that runs the service, and no database is needed.
+A change reaches every node that runs the service, and no database is
+needed: a [braid.services/leader](https://github.com/braid-services/leader)
+singleton keeps what is set.
 
 ```sh
-go get braid.services/flags@v0.6.0
+go get braid.services/flags
 ```
 
-This page says how to use it. [docs/DESIGN.md](docs/DESIGN.md) says how it
-works, step by step, and why it is built this way.
+Go 1.27.1 or later, as for proc.
+
+**Pre-1.0.** Until 1.0 a minor release may change the API and the wire;
+[CHANGES.md](CHANGES.md) says what changed and how to move.
+
+## Example
+
+A set of one flag, changed for one user as a console would change it:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"braid.services/flags"
+	flagsv1 "braid.services/flags/proto/braid/flags/v1"
+	"braid.services/leader"
+	"braid.services/proc"
+)
+
+// Config is what a greeter reads for each request.
+type Config struct {
+	Greeting string `help:"The word a greeting begins with."`
+}
+
+var Flags = flags.Define("greeter", Config{Greeting: "hello"}, func(s *flags.Schema[Config], c *Config) {
+	s.OneOf(&c.Greeting, "hello", "hi")
+})
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := run(ctx); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context) error {
+	node, err := proc.NewNode(proc.Config{Name: "a"})
+	if err != nil {
+		return err
+	}
+	defer node.Stop(context.Background())
+
+	// The authority keeps what every set is set to. Here node a is its only
+	// voter, and keeps it in memory.
+	cluster := leader.Cluster{Name: "flags", Voters: []string{"a"}}
+	if _, err := leader.Start(node, flags.Authority(cluster, leader.Memory())); err != nil {
+		return err
+	}
+	conf, err := Flags.Start(node, cluster)
+	if err != nil {
+		return err
+	}
+	if err := conf.Ready(ctx); err != nil {
+		return err
+	}
+
+	// What a console does through the Inspector: greet ann with hi.
+	set := proc.Named[*flagsv1.Change]("a", flags.ProcessName(Flags.Name()))
+	_, err = set.Call[*flagsv1.Described](ctx, node, &flagsv1.Change{
+		Edits: []*flagsv1.Edit{{Flag: "greeting", Rules: []*flagsv1.Rule{{
+			Subjects: []string{"ann"},
+			Value:    &flagsv1.Value{Kind: &flagsv1.Value_String_{String_: "hi"}},
+		}}}},
+		By:  "bob",
+		Why: "try hi on ann",
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, user := range []string{"ann", "cy"} {
+		cfg := conf.For(flags.WithSubject(ctx, user))
+		fmt.Println(cfg.Greeting, user)
+	}
+	return nil
+}
+```
+
+It prints `hi ann`, then `hello cy`. `Change` returns once the authority
+holds the change and the node it asked has taken it, and the other nodes
+that run the set hear of it after. In a cluster, the voters run
+`flags.Authority` with a `leader.File` each, and every node that serves
+the greeter runs `Flags.Start` with the same `Cluster`.
 
 ## Declaring
 
@@ -162,7 +255,7 @@ go run ./example/flagctl set retry.max=5 payment-timeout=4s    # refused: the re
 go run ./example/flagctl reset billing
 ```
 
-## Not settled
+## What is left open
 
 - **Permission for one set.** A node that allows `Change` allows it for every
   set it runs. And a change is for the whole cluster, so one such node is
@@ -178,10 +271,36 @@ go run ./example/flagctl reset billing
 - **Left out.** Lists, secrets, needs between sets, and values from the
   environment.
 
-## Checking it
+## How it is checked
+
+The tests run clusters of five nodes in one program, three of them voters,
+under the race detector. They kill leaders, take all voters away and bring
+them back, with what they kept and without, and run two versions of a
+service side by side. Shares are drawn for 100,000 subjects, and must be of
+the right size, only grow, and differ from flag to flag. The Inspector's
+test uses nothing but gRPC, as a console would. CI runs them, with the
+linter, and checks that the generated code matches the `.proto`.
+
+Locally:
 
 ```sh
 go test -race ./...
 golangci-lint run ./...
 buf lint && buf generate # after editing the .proto
 ```
+
+## Documentation
+
+- The guide on braid.services:
+  [feature flags](https://braid.services/docs/flags).
+- [pkg.go.dev/braid.services/flags](https://pkg.go.dev/braid.services/flags):
+  the API, each identifier with its contract.
+- [docs/DESIGN.md](docs/DESIGN.md): how it works, step by step, why it is
+  built this way, and what was left out.
+- [proto/braid/flags/v1/flags.proto](proto/braid/flags/v1/flags.proto): the
+  messages a console sends and what they answer.
+- [CHANGES.md](CHANGES.md): what changed, release by release.
+
+## License
+
+MIT: see [LICENSE](LICENSE).
