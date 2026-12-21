@@ -15,7 +15,7 @@ singleton keeps what is set.
 go get braid.services/flags
 ```
 
-Go 1.27.1 or later, as for proc.
+Go 1.27.5 or later.
 
 **Pre-1.0.** Until 1.0 a minor release may change the API and the wire;
 [CHANGES.md](CHANGES.md) says what changed and how to move.
@@ -235,7 +235,7 @@ at a console. `caller` is who called the Inspector, as its `WithCaller` tells,
 or else the address the call came from. `flagctl` in [example](example) works
 this way.
 
-This needs [inspect v0.6.0](https://github.com/braid-services/inspect/releases/tag/v0.6.0) or later.
+This needs [inspect v0.7.0](https://github.com/braid-services/inspect/releases/tag/v0.7.0) or later.
 
 ## Trying it
 
